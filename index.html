@@ -1,98 +1,154 @@
 <!doctype html>
 <html lang="id">
 <head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>HTML to Video Studio</title>
-  <style>
-    body { font-family: system-ui, sans-serif; margin: 0; padding: 16px; background: #111; color: #f5f5f5; }
-    textarea { width: 100%; height: 180px; background: #1b1b1b; color: #eee; border: 1px solid #333; border-radius: 8px; padding: 10px; box-sizing: border-box; }
-    canvas { display: block; width: 100%; max-width: 640px; aspect-ratio: 16/9; background: #000; border-radius: 8px; margin: 12px 0; }
-    button { padding: 10px 14px; border-radius: 8px; border: 0; background: #2563eb; color: #fff; font-weight: 600; cursor: pointer; }
-    .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 10px 0; }
-  </style>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HTML to Video Studio</title>
+<style>
+  body{margin:0;padding:16px;background:#111;color:#eee;font-family:sans-serif;max-width:720px;margin-inline:auto}
+  textarea{width:100%;height:220px;box-sizing:border-box;background:#1c1c1c;color:#eee;border:1px solid #333;border-radius:8px;padding:8px;font:13px monospace}
+  label{display:block;margin:12px 0 4px}
+  select,input,button{font-size:16px}
+  button{width:100%;margin:16px 0;padding:14px;background:#2563eb;color:#fff;border:0;border-radius:8px;font-weight:bold}
+  button:disabled{opacity:.5}
+  canvas,video{width:100%;max-height:70vh;object-fit:contain;background:#000;border-radius:8px}
+  iframe{position:fixed;left:-10000px;top:0;border:0}
+  a{color:#60a5fa;font-size:18px}
+</style>
 </head>
 <body>
-  <h2>HTML to Video Studio</h2>
-  <p>Edit teks animasi di bawah, lalu rekam kanvas menjadi file <code>.webm</code>.</p>
-  <textarea id="captionInput">HTML to Video Studio - Siap Direkam</textarea>
-  <div class="row">
-    <input id="imgInput" type="file" accept="image/*" />
-    <button id="recBtn" type="button">Rekam 3 Detik (WebM)</button>
-  </div>
-  <canvas id="stage" width="1280" height="720"></canvas>
-  <p id="status">Siap.</p>
-  <video id="out" controls style="width:100%;max-width:640px;margin-top:10px;display:none;"></video>
-  <script>
-    const canvas = document.getElementById("stage");
-    const ctx = canvas.getContext("2d");
-    const recBtn = document.getElementById("recBtn");
-    const captionInput = document.getElementById("captionInput");
-    const imgInput = document.getElementById("imgInput");
-    const statusEl = document.getElementById("status");
-    const outEl = document.getElementById("out");
-    let uploadedImg = null;
-    let t = 0;
+<h2>HTML to Video Studio</h2>
 
-    imgInput.onchange = () => {
-      const file = imgInput.files && imgInput.files[0];
-      if (!file) return;
-      const reader = new FileReader();
-      reader.onload = () => {
-        const img = new Image();
-        img.onload = () => { uploadedImg = img; };
-        img.src = reader.result;
-      };
-      reader.readAsDataURL(file);
-    };
+<textarea id="code" spellcheck="false"><style>
+  body{margin:0;width:100vw;height:100vh;display:flex;align-items:center;justify-content:center;background:#0f172a;color:#fff;font-family:sans-serif}
+  h1{font-size:64px;text-align:center;animation:muncul 1.5s ease-out both}
+  @keyframes muncul{from{opacity:0;transform:translateY(200px)}to{opacity:1;transform:none}}
+</style>
+<h1>Halo, ini video<br>dari HTML!</h1></textarea>
 
-    function draw() {
-      ctx.fillStyle = "#0f172a";
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
+<label>Atau pilih file .html</label>
+<input type="file" id="file" accept=".html,.htm,text/html">
 
-      if (uploadedImg) {
-        ctx.drawImage(uploadedImg, 0, 0, canvas.width, canvas.height);
-        ctx.fillStyle = "rgba(15, 23, 42, 0.45)";
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-      }
+<label>Ukuran video</label>
+<select id="size">
+  <option value="720x1280">Tegak 9:16 (720x1280)</option>
+  <option value="1080x1080">Kotak 1:1 (1080x1080)</option>
+  <option value="1280x720">Lebar 16:9 (1280x720)</option>
+</select>
 
-      const x = 640 + Math.cos(t) * 320;
-      const y = 360 + Math.sin(t * 2) * 140;
-      ctx.fillStyle = "#38bdf8";
-      ctx.beginPath();
-      ctx.arc(x, y, 56, 0, Math.PI * 2);
-      ctx.fill();
+<label>Durasi (detik, 1-30)</label>
+<input type="number" id="dur" value="3" min="1" max="30">
 
-      ctx.fillStyle = "#ffffff";
-      ctx.font = "bold 42px system-ui, sans-serif";
-      ctx.textAlign = "center";
-      ctx.fillText(captionInput.value || "HTML to Video Studio", 640, 640);
+<button id="go">Buat Video</button>
+<p id="status">Siap.</p>
+<canvas id="cv" width="720" height="1280"></canvas>
+<video id="out" controls playsinline hidden></video>
+<p><a id="dl" hidden>⬇ Unduh video</a></p>
+<iframe id="frame" sandbox="allow-same-origin"></iframe>
 
-      t += 0.04;
-      requestAnimationFrame(draw);
+<script>
+const $ = id => document.getElementById(id);
+const FPS = 24;
+
+$('file').onchange = async e => {
+  const f = e.target.files[0];
+  if (f) $('code').value = await f.text();
+};
+
+function loadFrame(html, w, h) {
+  return new Promise(resolve => {
+    const fr = $('frame');
+    fr.style.width = w + 'px';
+    fr.style.height = h + 'px';
+    fr.onload = () => resolve(fr.contentDocument);
+    fr.srcdoc = '<!doctype html><meta charset="utf-8">' + html;
+  });
+}
+
+// Ambil tampilan halaman pada satu waktu sebagai gambar
+async function snapshot(doc, w, h) {
+  const root = doc.documentElement;
+  const clone = root.cloneNode(true);
+  const src = [root, ...root.querySelectorAll('*')];
+  const dst = [clone, ...clone.querySelectorAll('*')];
+  src.forEach((el, i) => {
+    if (el.closest('head')) return;
+    const cs = doc.defaultView.getComputedStyle(el);
+    let css = '';
+    for (const p of cs) css += p + ':' + cs.getPropertyValue(p) + ';';
+    dst[i].setAttribute('style', css + 'animation:none!important;transition:none!important;');
+  });
+  clone.querySelectorAll('script').forEach(s => s.remove());
+  const xhtml = new XMLSerializer().serializeToString(clone);
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><foreignObject width="100%" height="100%">${xhtml}</foreignObject></svg>`;
+  const img = new Image();
+  img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+  await img.decode();
+  return img;
+}
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+$('go').onclick = async () => {
+  $('go').disabled = true;
+  $('out').hidden = $('dl').hidden = true;
+  try {
+    if (!window.MediaRecorder) throw new Error('Browser ini tidak mendukung perekaman. Pakai Chrome.');
+    const [w, h] = $('size').value.split('x').map(Number);
+    const dur = Math.min(30, Math.max(1, Number($('dur').value) || 3));
+    const cv = $('cv');
+    cv.width = w; cv.height = h;
+    const ctx = cv.getContext('2d');
+    const doc = await loadFrame($('code').value, w, h);
+    const anims = doc.getAnimations();
+    anims.forEach(a => a.pause());
+
+    // Tahap 1: siapkan semua gambar (bisa agak lama di HP)
+    const frames = [];
+    const total = Math.round(dur * FPS);
+    for (let i = 0; i < total; i++) {
+      anims.forEach(a => a.currentTime = i * 1000 / FPS);
+      const img = await snapshot(doc, w, h);
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, w, h);
+      ctx.drawImage(img, 0, 0);
+      frames.push(await new Promise(r => cv.toBlob(r, 'image/jpeg', 0.92)));
+      $('status').textContent = `Menyiapkan gambar ${i + 1}/${total}...`;
     }
-    draw();
 
-    recBtn.onclick = () => {
-      const stream = canvas.captureStream(30);
-      const recorder = new MediaRecorder(stream, { mimeType: "video/webm" });
-      const chunks = [];
-      recorder.ondataavailable = e => chunks.push(e.data);
-      recorder.onstop = () => {
-        const blob = new Blob(chunks, { type: "video/webm" });
-        const url = URL.createObjectURL(blob);
-        outEl.src = url;
-        outEl.style.display = "block";
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = "animasi.webm";
-        a.click();
-        statusEl.textContent = "Selesai direkam.";
-      };
-      statusEl.textContent = "Merekam...";
-      recorder.start();
-      setTimeout(() => recorder.stop(), 3000);
+    // Tahap 2: rekam dengan kecepatan normal
+    $('status').textContent = 'Merekam... jangan tutup atau pindah aplikasi.';
+    const type = ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm']
+      .find(t => MediaRecorder.isTypeSupported(t));
+    const draw = async blob => {
+      const bmp = await createImageBitmap(blob);
+      ctx.drawImage(bmp, 0, 0);
+      bmp.close();
     };
-  </script>
+    await draw(frames[0]);
+    const rec = new MediaRecorder(cv.captureStream(FPS), { mimeType: type, videoBitsPerSecond: 6e6 });
+    const chunks = [];
+    rec.ondataavailable = e => chunks.push(e.data);
+    const done = new Promise(r => rec.onstop = r);
+    rec.start();
+    const start = performance.now();
+    for (let i = 0; i < total; i++) {
+      await draw(frames[i]);
+      await sleep(Math.max(0, start + (i + 1) * 1000 / FPS - performance.now()));
+    }
+    rec.stop();
+    await done;
+
+    const ext = type.includes('mp4') ? 'mp4' : 'webm';
+    const url = URL.createObjectURL(new Blob(chunks, { type }));
+    $('out').src = url; $('out').hidden = false;
+    $('dl').href = url; $('dl').download = 'video.' + ext; $('dl').hidden = false;
+    $('status').textContent = 'Selesai! Format: ' + ext.toUpperCase();
+  } catch (err) {
+    $('status').textContent = 'Gagal: ' + (err.message || err);
+  }
+  $('go').disabled = false;
+};
+</script>
 </body>
 </html>

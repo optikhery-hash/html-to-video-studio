@@ -31,9 +31,11 @@
 
 <label>Ukuran video</label>
 <select id="size">
+  <option value="1080x1920">Tegak 9:16 Full HD (1080x1920)</option>
   <option value="720x1280">Tegak 9:16 (720x1280)</option>
   <option value="1080x1080">Kotak 1:1 (1080x1080)</option>
   <option value="1280x720">Lebar 16:9 (1280x720)</option>
+  <option value="1920x1080">Lebar 16:9 Full HD (1920x1080)</option>
 </select>
 
 <label>Durasi (detik, 1-30)</label>
@@ -41,7 +43,7 @@
 
 <button id="go">Buat Video</button>
 <p id="status">Siap.</p>
-<canvas id="cv" width="720" height="1280"></canvas>
+<canvas id="cv" width="1080" height="1920"></canvas>
 <video id="out" controls playsinline hidden></video>
 <p><a id="dl" hidden>⬇ Unduh video</a></p>
 <iframe id="frame" sandbox="allow-same-origin"></iframe>
@@ -126,7 +128,7 @@ $('go').onclick = async () => {
       bmp.close();
     };
     await draw(frames[0]);
-    const rec = new MediaRecorder(cv.captureStream(FPS), { mimeType: type, videoBitsPerSecond: 6e6 });
+    const rec = new MediaRecorder(cv.captureStream(FPS), { mimeType: type, videoBitsPerSecond: w * h > 1.5e6 ? 10e6 : 6e6 });
     const chunks = [];
     rec.ondataavailable = e => chunks.push(e.data);
     const done = new Promise(r => rec.onstop = r);

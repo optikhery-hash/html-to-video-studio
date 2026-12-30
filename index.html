@@ -41,6 +41,13 @@
 <label>Durasi (detik, 1-30)</label>
 <input type="number" id="dur" value="3" min="1" max="30">
 
+<label>Frame rate</label>
+<select id="fps">
+  <option value="30">30 fps</option>
+  <option value="25">25 fps</option>
+  <option value="24">24 fps</option>
+</select>
+
 <button id="go">Buat Video</button>
 <p id="status">Siap.</p>
 <canvas id="cv" width="1080" height="1920"></canvas>
@@ -48,9 +55,9 @@
 <p><a id="dl" hidden>⬇ Unduh video</a></p>
 <iframe id="frame" sandbox="allow-same-origin"></iframe>
 
+<script src="https://cdn.jsdelivr.net/npm/mp4-muxer@5.2.2/build/mp4-muxer.min.js"></script>
 <script>
 const $ = id => document.getElementById(id);
-const FPS = 24;
 
 $('file').onchange = async e => {
   const f = e.target.files[0];
@@ -91,13 +98,31 @@ async function snapshot(doc, w, h) {
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
+// Cari pengaturan H.264 yang didukung HP ini
+async function pickConfig(w, h, fps) {
+  const bitrate = w * h > 1.5e6 ? 12e6 : 8e6;
+  for (const codec of ['avc1.640028', 'avc1.4d0028', 'avc1.420028', 'avc1.64002a', 'avc1.42002a']) {
+    const cfg = { codec, width: w, height: h, framerate: fps, bitrate, avc: { format: 'avc' } };
+    if ((await VideoEncoder.isConfigSupported(cfg)).supported) return cfg;
+  }
+  throw new Error('HP/browser ini tidak bisa membuat H.264 pada ukuran ini. Coba ukuran 720x1280.');
+}
+
+let lastUrl;
+
 $('go').onclick = async () => {
   $('go').disabled = true;
   $('out').hidden = $('dl').hidden = true;
+  let encoder, lock;
   try {
-    if (!window.MediaRecorder) throw new Error('Browser ini tidak mendukung perekaman. Pakai Chrome.');
+    if (!window.VideoEncoder) throw new Error('Browser ini tidak mendukung WebCodecs. Pakai Chrome versi terbaru.');
+    if (!window.Mp4Muxer) throw new Error('Library MP4 gagal dimuat. Cek internet lalu muat ulang halaman.');
     const [w, h] = $('size').value.split('x').map(Number);
+    const fps = Number($('fps').value);
     const dur = Math.min(30, Math.max(1, Number($('dur').value) || 3));
+    const config = await pickConfig(w, h, fps);
+    lock = await navigator.wakeLock?.request('screen').catch(() => null);
+
     const cv = $('cv');
     cv.width = w; cv.height = h;
     const ctx = cv.getContext('2d');
@@ -105,50 +130,50 @@ $('go').onclick = async () => {
     const anims = doc.getAnimations();
     anims.forEach(a => a.pause());
 
-    // Tahap 1: siapkan semua gambar (bisa agak lama di HP)
-    const frames = [];
-    const total = Math.round(dur * FPS);
+    const muxer = new Mp4Muxer.Muxer({
+      target: new Mp4Muxer.ArrayBufferTarget(),
+      video: { codec: 'avc', width: w, height: h, frameRate: fps },
+      fastStart: 'in-memory'
+    });
+    let failed;
+    encoder = new VideoEncoder({
+      output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
+      error: e => failed = e
+    });
+    encoder.configure(config);
+
+    const total = Math.round(dur * fps);
     for (let i = 0; i < total; i++) {
-      anims.forEach(a => a.currentTime = i * 1000 / FPS);
+      anims.forEach(a => a.currentTime = i * 1000 / fps);
       const img = await snapshot(doc, w, h);
       ctx.fillStyle = '#fff';
       ctx.fillRect(0, 0, w, h);
       ctx.drawImage(img, 0, 0);
-      frames.push(await new Promise(r => cv.toBlob(r, 'image/jpeg', 0.92)));
-      $('status').textContent = `Menyiapkan gambar ${i + 1}/${total}...`;
+
+      // Waktu tiap frame ditentukan di sini, bukan oleh kecepatan HP
+      const timestamp = Math.round(i * 1e6 / fps);
+      const frame = new VideoFrame(cv, { timestamp, duration: Math.round((i + 1) * 1e6 / fps) - timestamp });
+      encoder.encode(frame, { keyFrame: i % fps === 0 });
+      frame.close();
+      while (encoder.encodeQueueSize > 4 && !failed) await sleep(10);
+      if (failed) throw failed;
+      $('status').textContent = `Membuat frame ${i + 1}/${total}... biarkan halaman tetap terbuka.`;
     }
 
-    // Tahap 2: rekam dengan kecepatan normal
-    $('status').textContent = 'Merekam... jangan tutup atau pindah aplikasi.';
-    const type = ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm']
-      .find(t => MediaRecorder.isTypeSupported(t));
-    const draw = async blob => {
-      const bmp = await createImageBitmap(blob);
-      ctx.drawImage(bmp, 0, 0);
-      bmp.close();
-    };
-    await draw(frames[0]);
-    const rec = new MediaRecorder(cv.captureStream(FPS), { mimeType: type, videoBitsPerSecond: w * h > 1.5e6 ? 10e6 : 6e6 });
-    const chunks = [];
-    rec.ondataavailable = e => chunks.push(e.data);
-    const done = new Promise(r => rec.onstop = r);
-    rec.start();
-    const start = performance.now();
-    for (let i = 0; i < total; i++) {
-      await draw(frames[i]);
-      await sleep(Math.max(0, start + (i + 1) * 1000 / FPS - performance.now()));
-    }
-    rec.stop();
-    await done;
+    await encoder.flush();
+    if (failed) throw failed;
+    muxer.finalize();
 
-    const ext = type.includes('mp4') ? 'mp4' : 'webm';
-    const url = URL.createObjectURL(new Blob(chunks, { type }));
-    $('out').src = url; $('out').hidden = false;
-    $('dl').href = url; $('dl').download = 'video.' + ext; $('dl').hidden = false;
-    $('status').textContent = 'Selesai! Format: ' + ext.toUpperCase();
+    if (lastUrl) URL.revokeObjectURL(lastUrl);
+    lastUrl = URL.createObjectURL(new Blob([muxer.target.buffer], { type: 'video/mp4' }));
+    $('out').src = lastUrl; $('out').hidden = false;
+    $('dl').href = lastUrl; $('dl').download = `video-${w}x${h}-${fps}fps.mp4`; $('dl').hidden = false;
+    $('status').textContent = `Selesai! MP4, ${fps} fps, ${total / fps} detik.`;
   } catch (err) {
     $('status').textContent = 'Gagal: ' + (err.message || err);
   }
+  if (encoder && encoder.state !== 'closed') encoder.close();
+  lock?.release();
   $('go').disabled = false;
 };
 </script>
